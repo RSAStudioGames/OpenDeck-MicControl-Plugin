@@ -1,0 +1,100 @@
+name: Release MicControl
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release version
+        id: check
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            previous=$(git show "$BEFORE:Cargo.toml" | python3 -c 'import sys,tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])')
+            if [[ "$previous" == "$version" ]]; then
+              echo "Version unchanged, skipping release."
+              exit 0
+            fi
+          fi
+          manifest=$(jq -er .Version local.miccontrol.sdPlugin/manifest.json)
+          if [[ "$version" != "$manifest" ]]; then
+            echo "::error::Cargo.toml ($version) and plugin manifest ($manifest) must match."
+            exit 1
+          fi
+          if git show-ref --quiet --verify "refs/tags/v$version"; then
+            echo "Tag v$version already exists, skipping release."
+            exit 0
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare Rust and bsdtar
+        run: |
+          rustup default stable
+          sudo apt-get update -qq
+          sudo apt-get install -y libarchive-tools
+      - name: Test and package
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          cargo test --release --locked
+          ./build.sh
+          unzip -t target/MicControl.streamDeckPlugin
+          mv target/MicControl.streamDeckPlugin "MicControl-linux-$ARCH.streamDeckPlugin"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: MicControl-linux-${{ matrix.arch }}.streamDeckPlugin
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-*
+          merge-multiple: true
+      - name: Publish both Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "MicControl $TAG" --generate-notes \
+            MicControl-linux-x86_64.streamDeckPlugin MicControl-linux-aarch64.streamDeckPlugin
