@@ -1,7 +1,7 @@
 {
   "Name": "MicControl",
   "Author": "MicControl",
-  "Version": "0.2.0",
+  "Version": "0.3.0",
   "CodePathLin": "miccontrol",
   "OS": [{ "Platform": "linux" }],
   "Category": "MicControl",
@@ -9,7 +9,7 @@
   "Actions": [{
     "UUID": "local.miccontrol.toggle",
     "Name": "Toggle Microphone",
-    "Tooltip": "Mute or unmute the default microphone",
+    "Tooltip": "Mute or unmute the selected microphone",
     "Icon": "icons/unmuted",
     "Controllers": ["Keypad"],
     "PropertyInspectorPath": "settings.html",

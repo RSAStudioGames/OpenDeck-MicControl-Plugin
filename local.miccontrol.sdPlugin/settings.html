@@ -7,6 +7,7 @@
   body { margin: 10px auto; max-width: 380px; padding: 0 12px }
   label { display: grid; grid-template-columns: 1fr 2fr; align-items: center; margin-bottom: 8px }
   select, input { font: inherit; background: #404040; border: 1px solid #666; border-radius: 4px; height: 30px; cursor: pointer }
+  select { min-width: 0; width: 100%; text-overflow: ellipsis }
   table { width: 100%; table-layout: fixed; border-collapse: collapse }
   th { font-weight: 500; padding: 4px 0 }
   th[scope=row] { text-align: left }
@@ -14,6 +15,7 @@
 </style>
 <body>
 <fieldset id="controls" disabled style="border:0;padding:0;margin:0">
+  <label>Microphone<select id="source"><option value="">Default</option></select></label>
   <label>Icon style<select id="style"><option value="outline">Outline</option><option value="filled">Filled</option></select></label>
   <label>Theme<select id="theme"><option value="light">Light</option><option value="dark">Dark</option><option value="custom">Custom</option></select></label>
   <table id="colors" hidden>
@@ -33,6 +35,21 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
   const { context, payload } = JSON.parse(actionInfo);
   const settings = { ...payload.settings };
   const controls = document.getElementById("controls");
+  const source = document.getElementById("source");
+  function showDevices(devices) {
+    const selected = settings.source || "";
+    source.replaceChildren(new Option("Default", ""));
+    for (const {name, label} of devices) {
+      const duplicate = devices.some(d => d.name !== name && d.label === label);
+      source.add(new Option(duplicate ? label + " (" + name + ")" : label, name));
+    }
+    if (selected && !devices.some(d => d.name === selected)) {
+      source.add(new Option((settings.sourceLabel || selected) + " (disconnected)", selected));
+    }
+    source.value = selected;
+    source.title = source.selectedOptions[0].text;
+  }
+  showDevices([]);
   const showColors = () => {
     document.getElementById("colors").hidden = document.getElementById("theme").value !== "custom";
   };
@@ -43,12 +60,24 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
   const socket = new WebSocket("ws://127.0.0.1:" + port);
   socket.onopen = () => {
     socket.send(JSON.stringify({event: registerEvent, uuid}));
+    socket.send(JSON.stringify({event: "sendToPlugin", action: "local.miccontrol.toggle",
+      context, payload: {request: "devices"}}));
     controls.disabled = false;
+  };
+  socket.onmessage = ({data}) => {
+    const message = JSON.parse(data);
+    if (message.event === "sendToPropertyInspector" && Array.isArray(message.payload?.devices)) {
+      showDevices(message.payload.devices);
+    }
   };
   socket.onclose = () => { controls.disabled = true; };
   let timer;
   function save() {
     clearTimeout(timer);
+    if (source.value !== (settings.source || "")) {
+      source.title = source.selectedOptions[0].text;
+      settings.sourceLabel = source.title;
+    }
     for (const input of controls.elements) settings[input.id] = input.value;
     socket.send(JSON.stringify({event: "setSettings", context, payload: settings}));
   }

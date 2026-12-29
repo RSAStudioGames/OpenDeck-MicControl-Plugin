@@ -10,7 +10,38 @@ use tokio::{
 };
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-const SOURCE: &str = "@DEFAULT_SOURCE@";
+const DEFAULT_SOURCE: &str = "@DEFAULT_SOURCE@";
+
+#[derive(Default)]
+struct Key {
+    source: String,
+    previous: Option<bool>,
+}
+
+struct Input {
+    name: String,
+    label: String,
+    muted: bool,
+}
+
+async fn inputs() -> io::Result<Vec<Input>> {
+    let output = run(&["-f", "json", "list", "sources"]).await?;
+    let sources: Vec<Value> = serde_json::from_str(&output)?;
+    Ok(sources
+        .iter()
+        .filter_map(|s| {
+            let name = s["name"].as_str()?;
+            if name.ends_with(".monitor") || s["properties"]["device.class"] == "monitor" {
+                return None;
+            }
+            Some(Input {
+                name: name.to_owned(),
+                label: s["description"].as_str().unwrap_or(name).to_owned(),
+                muted: s["mute"].as_bool()?,
+            })
+        })
+        .collect())
+}
 
 fn pactl() -> Command {
     let mut command = Command::new("pactl");
@@ -29,7 +60,7 @@ async fn run(args: &[&str]) -> io::Result<String> {
 }
 
 async fn muted() -> io::Result<bool> {
-    match run(&["get-source-mute", SOURCE]).await?.as_str() {
+    match run(&["get-source-mute", DEFAULT_SOURCE]).await?.as_str() {
         "Mute: yes" => Ok(true),
         "Mute: no" => Ok(false),
         other => Err(io::Error::other(format!(
@@ -81,7 +112,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (tx, mut changes) = mpsc::channel(1);
     tokio::spawn(watch(tx));
-    let mut keys = HashMap::<String, Option<bool>>::new();
+    let mut keys = HashMap::<String, Key>::new();
+    let mut inspector: Option<String> = None;
+    let mut last_list = None;
     let mut retry = false;
     loop {
         tokio::select! {
@@ -103,13 +136,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "payload":{"state":state,"image":image,"target":0}});
                             socket.send(Message::text(update.to_string())).await?;
                         }
-                        if event["event"] == "didReceiveSettings" { continue; }
-                        keys.insert(context.to_owned(), None);
+                        let source = settings["source"].as_str().unwrap_or_default();
+                        let key = keys.entry(context.to_owned()).or_default();
+                        if event["event"] == "didReceiveSettings" && source == key.source { continue; }
+                        key.source = source.to_owned();
+                        key.previous = None;
                     }
-                    Some("willDisappear") => { keys.remove(context); continue; }
+                    Some("sendToPlugin") if event["payload"]["request"] == "devices" => {
+                        inspector = Some(context.to_owned());
+                        last_list = None;
+                    }
+                    Some("propertyInspectorDidDisappear") | Some("willDisappear") => {
+                        if inspector.as_deref() == Some(context) { inspector = None; }
+                        if event["event"] == "willDisappear" { keys.remove(context); }
+                        continue;
+                    }
                     Some("keyDown") => {
-                        keys.insert(context.to_owned(), None);
-                        if let Err(error) = run(&["set-source-mute", SOURCE, "toggle"]).await {
+                        let Some(key) = keys.get_mut(context) else { continue };
+                        let target = if key.source.is_empty() { DEFAULT_SOURCE } else { &key.source };
+                        key.previous = None;
+                        if let Err(error) = run(&["set-source-mute", target, "toggle"]).await {
                             eprintln!("Toggle failed: {error}");
                         }
                     }
@@ -120,19 +166,58 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ = sleep(Duration::from_secs(1)), if retry => {}
         }
         retry = false;
-        if keys.is_empty() {
-            continue;
-        }
-        let state = match muted().await {
-            Ok(state) => state,
-            Err(error) => {
-                eprintln!("Cannot read microphone mute state: {error}");
-                retry = true;
-                continue;
+        let devices = if inspector.is_some() || keys.values().any(|key| !key.source.is_empty()) {
+            match inputs().await {
+                Ok(devices) => devices,
+                Err(error) => {
+                    eprintln!("Cannot list microphones: {error}");
+                    retry = true;
+                    Vec::new()
+                }
             }
+        } else {
+            Vec::new()
         };
-        for (context, previous) in &mut keys {
-            if *previous == Some(state) {
+
+        if let Some(context) = &inspector {
+            let list: Vec<_> = devices
+                .iter()
+                .map(|d| json!({"name":d.name,"label":d.label}))
+                .collect();
+            if last_list.as_ref() != Some(&list) {
+                let update = json!({"event":"sendToPropertyInspector", "action":"local.miccontrol.toggle",
+                    "context":context, "payload":{"devices":list}});
+                socket.send(Message::text(update.to_string())).await?;
+                last_list = Some(list);
+            }
+        }
+        let default_state = if keys.values().any(|key| key.source.is_empty()) {
+            match muted().await {
+                Ok(state) => Some(state),
+                Err(error) => {
+                    eprintln!("Cannot read default microphone: {error}");
+                    retry = true;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        for (context, key) in &mut keys {
+            let state = if key.source.is_empty() {
+                default_state
+            } else {
+                devices
+                    .iter()
+                    .find(|d| d.name == key.source)
+                    .map(|d| d.muted)
+            };
+            // Keep the last icon while disconnected. Force a refresh on reconnect.
+            let Some(state) = state else {
+                key.previous = None;
+                continue;
+            };
+            if key.previous == Some(state) {
                 continue;
             }
             let update = json!({
@@ -140,7 +225,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "payload": {"state": u8::from(state)}
             });
             socket.send(Message::text(update.to_string())).await?;
-            *previous = Some(state);
+            key.previous = Some(state);
         }
     }
     Ok(())

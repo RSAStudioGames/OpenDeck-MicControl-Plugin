@@ -25,6 +25,20 @@ if [ "$1" = subscribe ]; then
     while read -r event; do echo "Event 'change' on $event #1"; done < events
     exit
 fi
+if [ "$1" = "-f" ]; then
+    [ "$*" = "-f json list sources" ]
+    printf '[{"name":"sink.monitor","mute":false}'
+    if [ -f usb ]; then
+        printf ',{"name":"usb","description":"Desk Mic","mute":%s}' "$(cat usb)"
+    fi
+    echo ']'
+    exit
+fi
+if [ "$2" = usb ]; then
+    [ "$1" = set-source-mute ] && [ "$3" = toggle ] && [ -f usb ] || exit 1
+    if [ "$(cat usb)" = true ]; then echo false > usb; else echo true > usb; fi
+    exit
+fi
 [ "$2" = '@DEFAULT_SOURCE@' ]
 case "$1" in
     get-source-mute) echo "Mute: $(cat mute)" ;;
@@ -145,6 +159,48 @@ esac
         assert!(pixels.as_chunks::<3>().0.contains(&bg));
     }
     assert_eq!(fs::read_to_string(dir.join("mute")).unwrap().trim(), "yes");
+    macro_rules! send {
+        ($event:expr, $payload:expr) => {
+            ws.send(Message::text(json!({"event":$event,"context":"second","payload":$payload}).to_string())).await.unwrap()
+        };
+    }
+    let usb = dir.join("usb");
+    fs::write(&usb, "false").unwrap();
+    let request = json!({"request":"devices"});
+    send!("sendToPlugin", request);
+    let devices = json!([{"name":"usb","label":"Desk Mic"}]);
+    assert_eq!(receive!()["payload"]["devices"], devices);
+    send!("willAppear", json!({"settings":{"source":"usb"}}));
+    for _ in 0..2 {
+        assert_eq!(receive!()["event"], "setImage");
+    }
+    assert_eq!(
+        receive!(),
+        json!({"event":"setState","context":"second","payload":{"state":0}})
+    );
+    send!("keyDown", json!({}));
+    assert_eq!(receive!()["payload"]["state"], 1);
+    assert_eq!(fs::read_to_string(&usb).unwrap().trim(), "true");
+    fs::remove_file(&usb).unwrap();
+    writeln!(events, "source").unwrap();
+    assert_eq!(receive!()["payload"]["devices"], json!([]));
+    send!("keyDown", json!({}));
+    send!("sendToPlugin", request);
+    assert_eq!(receive!()["payload"]["devices"], json!([]));
+    assert_eq!(fs::read_to_string(dir.join("mute")).unwrap().trim(), "yes");
+    fs::write(&usb, "false").unwrap();
+    writeln!(events, "source").unwrap();
+    assert_eq!(receive!()["payload"]["devices"], devices);
+    assert_eq!(
+        receive!(),
+        json!({"event":"setState","context":"second","payload":{"state":0}})
+    );
+    send!("didReceiveSettings", json!({"settings":{"source":""}}));
+    for _ in 0..2 {
+        assert_eq!(receive!()["event"], "setImage");
+    }
+    assert_eq!(receive!()["payload"]["state"], 1);
+    fs::remove_file(usb).unwrap();
     ws.close(None).await.unwrap();
     assert!(child.wait().await.unwrap().success());
     for file in ["events", "mute", "pactl"] {
