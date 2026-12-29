@@ -1,0 +1,21 @@
+{
+  "Name": "MicControl",
+  "Author": "MicControl",
+  "Version": "0.1.0",
+  "CodePathLin": "miccontrol",
+  "OS": [{ "Platform": "linux" }],
+  "Category": "MicControl",
+  "Icon": "icons/unmuted",
+  "Actions": [{
+    "UUID": "local.miccontrol.toggle",
+    "Name": "Toggle Microphone",
+    "Tooltip": "Mute or unmute the default microphone",
+    "Icon": "icons/unmuted",
+    "Controllers": ["Keypad"],
+    "DisableAutomaticStates": true,
+    "States": [
+      { "Name": "Unmuted", "Image": "icons/unmuted", "BackgroundColour": "#FFFFFF", "ShowTitle": false },
+      { "Name": "Muted", "Image": "icons/muted", "BackgroundColour": "#FFFFFF", "ShowTitle": false }
+    ]
+  }]
+}
