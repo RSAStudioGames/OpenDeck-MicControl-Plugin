@@ -1,7 +1,7 @@
 {
   "Name": "MicControl",
   "Author": "MicControl",
-  "Version": "0.1.0",
+  "Version": "0.2.0",
   "CodePathLin": "miccontrol",
   "OS": [{ "Platform": "linux" }],
   "Category": "MicControl",
@@ -12,6 +12,7 @@
     "Tooltip": "Mute or unmute the default microphone",
     "Icon": "icons/unmuted",
     "Controllers": ["Keypad"],
+    "PropertyInspectorPath": "settings.html",
     "DisableAutomaticStates": true,
     "States": [
       { "Name": "Unmuted", "Image": "icons/unmuted", "BackgroundColour": "#FFFFFF", "ShowTitle": false },

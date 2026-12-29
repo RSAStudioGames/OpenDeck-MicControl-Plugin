@@ -99,11 +99,52 @@ esac
                 .await
                 .unwrap(),
         }
+        if event == "willAppear" {
+            for state in 0..=1 {
+                let msg = receive!();
+                assert_eq!(msg["event"], "setImage");
+                assert_eq!(msg["payload"]["state"], state);
+            }
+        }
         assert_eq!(
             receive!(),
             json!({"event":"setState","context":"key","payload":{"state":state}})
         );
     }
+    let settings = json!({
+        "style":"filled","theme":"custom",
+        "mutedIcon":"#ff0055","mutedBackground":"#112233",
+        "unmutedIcon":"#11ff55","unmutedBackground":"#445566"
+    });
+    ws.send(Message::text(
+        json!({"event":"didReceiveSettings","context":"key",
+        "payload":{"settings":settings}})
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    for (state, fg, bg) in [
+        (0, [17, 255, 85], [68, 85, 102]),
+        (1, [255, 0, 85], [17, 34, 51]),
+    ] {
+        use base64::prelude::*;
+        let msg = receive!();
+        assert_eq!(msg["event"], "setImage");
+        assert_eq!(msg["context"], "key");
+        assert_eq!(msg["payload"]["state"], state);
+        let uri = msg["payload"]["image"].as_str().unwrap();
+        let bytes = BASE64_STANDARD
+            .decode(uri.strip_prefix("data:image/png;base64,").unwrap())
+            .unwrap();
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
+        decoder.next_frame(&mut pixels).unwrap();
+        assert!(pixels.as_chunks::<3>().0.contains(&fg));
+        assert!(pixels.as_chunks::<3>().0.contains(&bg));
+    }
+    assert_eq!(fs::read_to_string(dir.join("mute")).unwrap().trim(), "yes");
     ws.close(None).await.unwrap();
     assert!(child.wait().await.unwrap().success());
     for file in ["events", "mute", "pactl"] {

@@ -1,3 +1,4 @@
+mod appearance;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{collections::HashMap, env, io, process::Stdio, time::Duration};
@@ -94,7 +95,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let event: Value = serde_json::from_str(&text)?;
                 let Some(context) = event["context"].as_str() else { continue };
                 match event["event"].as_str() {
-                    Some("willAppear") => { keys.insert(context.to_owned(), None); }
+                    Some("willAppear" | "didReceiveSettings") => {
+                        let settings = &event["payload"]["settings"];
+                        for state in [0, 1] {
+                            let image = appearance::image(settings, state == 1)?;
+                            let update = json!({"event":"setImage","context":context,
+                                "payload":{"state":state,"image":image,"target":0}});
+                            socket.send(Message::text(update.to_string())).await?;
+                        }
+                        if event["event"] == "didReceiveSettings" { continue; }
+                        keys.insert(context.to_owned(), None);
+                    }
                     Some("willDisappear") => { keys.remove(context); continue; }
                     Some("keyDown") => {
                         keys.insert(context.to_owned(), None);

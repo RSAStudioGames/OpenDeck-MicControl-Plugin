@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>MicControl</title>
+<style>
+  :root { color-scheme: dark; font: 13px system-ui; color: #eee; background: #2d2d2d }
+  body { margin: 10px auto; max-width: 380px; padding: 0 12px }
+  label { display: grid; grid-template-columns: 1fr 2fr; align-items: center; margin-bottom: 8px }
+  select, input { font: inherit; background: #404040; border: 1px solid #666; border-radius: 4px; height: 30px; cursor: pointer }
+  table { width: 100%; table-layout: fixed; border-collapse: collapse }
+  th { font-weight: 500; padding: 4px 0 }
+  th[scope=row] { text-align: left }
+  input { box-sizing: border-box; width: 100%; padding: 1px 3px }
+</style>
+<body>
+<fieldset id="controls" disabled style="border:0;padding:0;margin:0">
+  <label>Icon style<select id="style"><option value="outline">Outline</option><option value="filled">Filled</option></select></label>
+  <label>Theme<select id="theme"><option value="light">Light</option><option value="dark">Dark</option><option value="custom">Custom</option></select></label>
+  <table id="colors" hidden>
+    <thead><tr><th></th><th>Icon</th><th>Background</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Unmuted</th>
+        <td><input type="color" id="unmutedIcon" aria-label="Unmuted icon" value="#000000"></td>
+        <td><input type="color" id="unmutedBackground" aria-label="Unmuted background" value="#ffffff"></td></tr>
+      <tr><th scope="row">Muted</th>
+        <td><input type="color" id="mutedIcon" aria-label="Muted icon" value="#000000"></td>
+        <td><input type="color" id="mutedBackground" aria-label="Muted background" value="#ffffff"></td></tr>
+    </tbody>
+  </table>
+</fieldset>
+<script>
+function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+  const { context, payload } = JSON.parse(actionInfo);
+  const settings = { ...payload.settings };
+  const controls = document.getElementById("controls");
+  const showColors = () => {
+    document.getElementById("colors").hidden = document.getElementById("theme").value !== "custom";
+  };
+  for (const input of controls.elements) {
+    input.value = settings[input.id] ?? input.value;
+  }
+  showColors();
+  const socket = new WebSocket("ws://127.0.0.1:" + port);
+  socket.onopen = () => {
+    socket.send(JSON.stringify({event: registerEvent, uuid}));
+    controls.disabled = false;
+  };
+  socket.onclose = () => { controls.disabled = true; };
+  let timer;
+  function save() {
+    clearTimeout(timer);
+    for (const input of controls.elements) settings[input.id] = input.value;
+    socket.send(JSON.stringify({event: "setSettings", context, payload: settings}));
+  }
+  controls.oninput = () => {
+    showColors();
+    clearTimeout(timer);
+    timer = setTimeout(save, 60);
+  };
+  controls.onchange = save;
+}
+</script>
+</body>
+</html>
